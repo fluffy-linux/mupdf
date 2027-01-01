@@ -191,7 +191,12 @@ MUPDF_OBJ := $(MUPDF_OBJ:%.cpp=$(OUT)/%.o)
 THREAD_SRC := source/helpers/mu-threads/mu-threads.c
 THREAD_OBJ := $(THREAD_SRC:%.c=$(OUT)/%.o)
 
-PKCS7_SRC += source/helpers/pkcs7/pkcs7-openssl.c
+# Shared, the code that links OpenSSL is a library of its own, which the programs open.
+PKCS7_SRC := source/helpers/pkcs7/pkcs7-openssl.c
+ifeq ($(shared),yes)
+  PKCS7_SO_OBJ := $(PKCS7_SRC:%.c=$(OUT)/%.o)
+  PKCS7_SRC := source/helpers/pkcs7/pkcs7-late.c
+endif
 PKCS7_OBJ := $(PKCS7_SRC:%.c=$(OUT)/%.o)
 
 # --- Generated embedded font files ---
@@ -298,7 +303,7 @@ generate: source/html/css-properties.h
 
 ifeq ($(shared),yes)
   $(OUT)/libmupdf.$(SO)$(SO_VERSION): $(MUPDF_OBJ) $(THIRD_OBJ)
-	$(LINK_SO_CMD) $(THIRD_LIBS) $(LIBCRYPTO_LIBS) $(LIBS)
+	$(LINK_SO_CMD) $(THIRD_LIBS) $(LIBS)
   ifeq ($(OS),OpenBSD)
     # should never create symlink
     MUPDF_LIB = $(OUT)/libmupdf.$(SO)$(SO_VERSION)
@@ -327,6 +332,13 @@ $(THREAD_LIB) : $(THREAD_OBJ)
 
 PKCS7_LIB = $(OUT)/libmupdf-pkcs7.a
 $(PKCS7_LIB) : $(PKCS7_OBJ)
+ifeq ($(shared),yes)
+  PKCS7_SO = $(OUT)/libmupdf-pkcs7.$(SO)
+  $(PKCS7_SO) : $(PKCS7_SO_OBJ) $(MUPDF_LIB)
+	$(LINK_SO_CMD) $(LIBCRYPTO_LIBS) $(LIBS)
+else
+  PKCS7_LIBS = $(LIBCRYPTO_LIBS)
+endif
 
 # --- Main tools and viewers ---
 
@@ -341,13 +353,13 @@ MUTOOL_SRC += $(sort $(wildcard source/tools/pdf*.c))
 MUTOOL_OBJ := $(MUTOOL_SRC:%.c=$(OUT)/%.o)
 MUTOOL_EXE := $(OUT)/mutool
 $(MUTOOL_EXE) : $(MUTOOL_OBJ) $(MUPDF_LIB) $(THIRD_LIB) $(PKCS7_LIB) $(THREAD_LIB)
-	$(LINK_CMD) $(THIRD_LIBS) $(THREADING_LIBS) $(LIBCRYPTO_LIBS)
+	$(LINK_CMD) $(THIRD_LIBS) $(THREADING_LIBS) $(PKCS7_LIBS)
 TOOL_APPS += $(MUTOOL_EXE)
 
 MURASTER_OBJ := $(OUT)/source/tools/muraster.o
 MURASTER_EXE := $(OUT)/muraster
 $(MURASTER_EXE) : $(MURASTER_OBJ) $(MUPDF_LIB) $(THIRD_LIB) $(PKCS7_LIB) $(THREAD_LIB)
-	$(LINK_CMD) $(THIRD_LIBS) $(THREADING_LIBS) $(LIBCRYPTO_LIBS)
+	$(LINK_CMD) $(THIRD_LIBS) $(THREADING_LIBS) $(PKCS7_LIBS)
 EXTRA_TOOL_APPS += $(MURASTER_EXE)
 
 ifeq ($(HAVE_GLUT),yes)
@@ -355,7 +367,7 @@ ifeq ($(HAVE_GLUT),yes)
   MUVIEW_GLUT_OBJ := $(MUVIEW_GLUT_SRC:%.c=$(OUT)/%.o)
   MUVIEW_GLUT_EXE := $(OUT)/mupdf-gl
   $(MUVIEW_GLUT_EXE) : $(MUVIEW_GLUT_OBJ) $(MUPDF_LIB) $(THIRD_LIB) $(THIRD_GLUT_LIB) $(PKCS7_LIB)
-	$(LINK_CMD) $(THIRD_LIBS) $(LIBCRYPTO_LIBS) $(THIRD_GLUT_LIBS)
+	$(LINK_CMD) $(THIRD_LIBS) $(PKCS7_LIBS) $(THIRD_GLUT_LIBS)
   VIEW_APPS += $(MUVIEW_GLUT_EXE)
 endif
 
@@ -365,7 +377,7 @@ ifeq ($(HAVE_X11),yes)
   MUVIEW_X11_OBJ += $(OUT)/platform/x11/x11_main.o
   MUVIEW_X11_OBJ += $(OUT)/platform/x11/x11_image.o
   $(MUVIEW_X11_EXE) : $(MUVIEW_X11_OBJ) $(MUPDF_LIB) $(THIRD_LIB) $(PKCS7_LIB)
-	$(LINK_CMD) $(THIRD_LIBS) $(X11_LIBS) $(LIBCRYPTO_LIBS)
+	$(LINK_CMD) $(THIRD_LIBS) $(X11_LIBS) $(PKCS7_LIBS)
   VIEW_APPS += $(MUVIEW_X11_EXE)
 endif
 
@@ -379,7 +391,7 @@ ifeq ($(HAVE_PTHREAD),yes)
   MUVIEW_X11_CURL_OBJ += $(OUT)/platform/x11/curl/curl_stream.o
   MUVIEW_X11_CURL_OBJ += $(OUT)/platform/x11/curl/prog_stream.o
   $(MUVIEW_X11_CURL_EXE) : $(MUVIEW_X11_CURL_OBJ) $(MUPDF_LIB) $(THIRD_LIB) $(PKCS7_LIB) $(CURL_LIB)
-	$(LINK_CMD) $(THIRD_LIBS) $(X11_LIBS) $(LIBCRYPTO_LIBS) $(CURL_LIBS) $(PTHREAD_LIBS)
+	$(LINK_CMD) $(THIRD_LIBS) $(X11_LIBS) $(PKCS7_LIBS) $(CURL_LIBS) $(PTHREAD_LIBS)
   EXTRA_VIEW_APPS += $(MUVIEW_X11_CURL_EXE)
 endif
 endif
@@ -388,7 +400,7 @@ endif
 # --- Generated dependencies ---
 
 -include $(MUPDF_OBJ:%.o=%.d)
--include $(PKCS7_OBJ:%.o=%.d)
+-include $(PKCS7_OBJ:%.o=%.d) $(PKCS7_SO_OBJ:%.o=%.d)
 -include $(THREAD_OBJ:%.o=%.d)
 -include $(THIRD_OBJ:%.o=%.d)
 -include $(THIRD_GLUT_OBJ:%.o=%.d)
@@ -434,7 +446,7 @@ SO_INSTALL_MODE ?= 644
 
 third: $(THIRD_LIB)
 extra-libs: $(THIRD_GLUT_LIB)
-libs: $(MUPDF_LIB) $(THIRD_LIB) $(COMMERCIAL_LIBS)
+libs: $(MUPDF_LIB) $(THIRD_LIB) $(PKCS7_SO) $(COMMERCIAL_LIBS)
 commercial-libs: $(COMMERCIAL_LIBS)
 tools: $(TOOL_APPS)
 apps: $(TOOL_APPS) $(VIEW_APPS)
@@ -453,6 +465,7 @@ install-libs: libs install-headers
 	install -d $(DESTDIR)$(libdir)
 ifeq ($(shared),yes)
 	install -m $(SO_INSTALL_MODE) $(OUT)/libmupdf.$(SO)$(SO_VERSION) $(DESTDIR)$(libdir)/libmupdf.$(SO)$(SO_VERSION)
+	install -m $(SO_INSTALL_MODE) $(PKCS7_SO) $(DESTDIR)$(libdir)
   ifneq ($(OS),OpenBSD)
 	ln -sf libmupdf.$(SO)$(SO_VERSION) $(DESTDIR)$(libdir)/libmupdf.$(SO)$(SO_VERSION_MAJOR)
 	ln -sf libmupdf.$(SO)$(SO_VERSION) $(DESTDIR)$(libdir)/libmupdf.$(SO)
